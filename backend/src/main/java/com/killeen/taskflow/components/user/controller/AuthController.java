@@ -27,6 +27,7 @@ import lombok.RequiredArgsConstructor;
 import com.killeen.taskflow.components.user.model.RefreshRequest;
 import com.killeen.taskflow.components.user.model.RefreshResponse;
 import com.killeen.taskflow.components.refreshtoken.service.RefreshTokenService;
+import com.killeen.taskflow.config.oauth.OAuthGrantRevocationService;
 
 @RestController
 @RequestMapping("/auth")
@@ -35,6 +36,7 @@ public class AuthController {
 
     private final UserService userService;
     private final RefreshTokenService refreshTokenService;
+    private final OAuthGrantRevocationService oauthGrantRevocationService;
 
     @PostMapping("/register")
     public ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterRequest request) {
@@ -86,6 +88,7 @@ public class AuthController {
     public ResponseEntity<?> revokeAllSessions() {
         Long userId = AuthUtils.getAuthenticatedUserId();
         refreshTokenService.deleteAllForUser(userId);
+        oauthGrantRevocationService.revokeAllForUser(userId);
         return ResponseEntity.ok().build();
     }
 

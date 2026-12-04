@@ -26,6 +26,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.killeen.taskflow.components.email.exception.EmailNotVerifiedException;
+import com.killeen.taskflow.components.email.model.EmailToken;
 import com.killeen.taskflow.components.email.model.EmailTokenType;
 import com.killeen.taskflow.components.email.service.EmailService;
 import com.killeen.taskflow.components.email.service.EmailTokenService;
@@ -42,6 +43,7 @@ import com.killeen.taskflow.components.user.model.User;
 import com.killeen.taskflow.components.user.repository.UserRepository;
 import com.killeen.taskflow.components.user.service.UserService;
 import com.killeen.taskflow.config.JwtService;
+import com.killeen.taskflow.config.oauth.OAuthGrantRevocationService;
 
 @ExtendWith(MockitoExtension.class)
 public class UserServiceTest {
@@ -59,6 +61,8 @@ public class UserServiceTest {
     @Mock
     private RefreshTokenService refreshTokenService;
     @Mock
+    private OAuthGrantRevocationService oauthGrantRevocationService;
+    @Mock
     private Environment environment;
 
     @InjectMocks
@@ -67,6 +71,18 @@ public class UserServiceTest {
     // -------------------------------------------------------------------------
     // register
     // -------------------------------------------------------------------------
+
+    @Test
+    void resetPassword_validToken_updatesPasswordAndRevokesOAuthGrants() {
+        when(emailTokenService.validateAndConsume("raw", EmailTokenType.RESET_PASSWORD))
+            .thenReturn(EmailToken.builder().userId(7L).build());
+        when(passwordEncoder.encode("NewPass1!")).thenReturn("hashed");
+
+        userService.resetPassword("raw", "NewPass1!");
+
+        verify(userRepository).updatePassword(7L, "hashed");
+        verify(oauthGrantRevocationService).revokeAllForUser(7L);
+    }
 
     @Test
     void register_newEmail_savesUserAndSendsVerificationEmail() {
