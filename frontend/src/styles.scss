@@ -88,9 +88,10 @@
     color: var(--color-text-primary);
   }
   
-  /* Smooth transitions for theme changes — only active during the toggle */
-  * {
-    transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+  /* Theme toggle crossfade (see ThemeService.toggleTheme) — composited, so no per-element repaint */
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.3s;
   }
 
   html, body {
