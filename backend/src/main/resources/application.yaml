@@ -12,6 +12,19 @@ spring:
   liquibase:
     change-log: classpath:db/liquibase.xml
 
+  # MCP server at /mcp
+  ai:
+    mcp:
+      server:
+        name: taskflow
+        version: 0.0.1
+        # Must be explicit: Spring AI's auto-configuration falls back to the legacy SSE transport when unset
+        protocol: STREAMABLE
+        type: SYNC
+        instructions: >
+          TaskFlow task manager for the signed-in user. Call list_task_lists before creating or moving tasks so
+          you use a valid listId. Dates are ISO-8601 (yyyy-MM-dd). Confirm with the user before any delete_ tool.
+
   mail:
     host: ${MAIL_HOST}
     port: ${MAIL_PORT:587}

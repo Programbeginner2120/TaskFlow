@@ -24,6 +24,7 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientRegistrationAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientRegistrationAuthenticationValidator;
 import org.springframework.security.oauth2.server.authorization.client.JdbcRegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
@@ -69,6 +70,12 @@ public class AuthorizationServerConfig {
                         .authenticationProviders(providers -> providers.forEach(provider -> {
                             if (provider instanceof OAuth2ClientRegistrationAuthenticationProvider registrationProvider) {
                                 registrationProvider.setRegisteredClientConverter(registrationConverter);
+                                // Default validators reject any requested scope; MCP clients often send one. Safe
+                                // to accept because the converter overwrites scopes with TaskFlow's own.
+                                registrationProvider.setAuthenticationValidator(
+                                        OAuth2ClientRegistrationAuthenticationValidator.DEFAULT_REDIRECT_URI_VALIDATOR
+                                                .andThen(OAuth2ClientRegistrationAuthenticationValidator.DEFAULT_JWK_SET_URI_VALIDATOR)
+                                                .andThen(OAuth2ClientRegistrationAuthenticationValidator.SIMPLE_SCOPE_VALIDATOR));
                             }
                         })));
             })
