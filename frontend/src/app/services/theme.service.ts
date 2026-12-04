@@ -18,7 +18,17 @@ export class ThemeService {
   }
 
   toggleTheme() {
-    this.theme.update(currentTheme => currentTheme === 'light' ? 'dark' : 'light');
+    const apply = () => {
+      this.theme.update(currentTheme => currentTheme === 'light' ? 'dark' : 'light');
+      // Set synchronously so the view transition's "new" snapshot has the new colours; the effect runs too late
+      document.documentElement.setAttribute('data-theme', this.theme());
+    };
+
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      apply();
+      return;
+    }
+    document.startViewTransition(apply);
   }
 
   setTheme(theme: Theme) {
