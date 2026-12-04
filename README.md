@@ -20,6 +20,7 @@ A full-stack task management application built with Spring Boot and Angular.
   - [Architecture](#architecture)
   - [REST API](#rest-api)
   - [Security](#security)
+  - [MCP Server & OAuth](#mcp-server--oauth)
   - [Database](#database)
   - [Configuration Profiles](#configuration-profiles)
 - [Frontend](#frontend)
@@ -37,7 +38,8 @@ A full-stack task management application built with Spring Boot and Angular.
 
 | Layer | Technology |
 |---|---|
-| **Backend** | Java 25, Spring Boot 4.0.5, Spring Security (JWT + refresh tokens), MyBatis, Liquibase |
+| **Backend** | Java 25, Spring Boot 4.1.2, Spring Security (JWT + refresh tokens, OAuth 2.1 authorization server), MyBatis, Liquibase |
+| **AI access** | MCP server (Spring AI 2.0, Streamable HTTP) for Claude and other MCP clients |
 | **Database** | PostgreSQL 17 |
 | **Frontend** | Angular 21.2 (standalone, zoneless), TypeScript ~5.9, SCSS, RxJS |
 | **Build** | Gradle (backend), npm 11 (frontend) |
@@ -59,8 +61,10 @@ TaskFlow/
 │       │   ├── task/         # Task & subtask controller, service, repository, models
 │       │   ├── tasklist/     # Task list controller, service, repository, models
 │       │   ├── tasklisttemplate/ # Task list template controller, service, repository, scheduler
-│       │   └── analytics/    # Dashboard analytics controller, service, models
+│       │   ├── analytics/    # Dashboard analytics controller, service, models
+│       │   └── mcp/          # MCP server config and tools (mirror the REST controllers)
 │       ├── config/           # Security, JWT, encryption, CORS, retry, data seeding
+│       │   └── oauth/        # OAuth 2.1 authorization server for MCP clients
 │       ├── db/               # MyBatis-generated mappers & DB models
 │       ├── exception/        # Global exception handler & error response
 │       └── util/             # AuthUtils, HashUtils
@@ -104,7 +108,11 @@ cp env.example .env
 |---|---|---|---|
 | `POSTGRES_PASSWORD` | Yes | — | PostgreSQL password |
 | `JWT_SECRET` | Yes | — | HS256 signing secret (min 32 chars) |
-| `ENCRYPTION_KEY` | Yes | — | AES encryption key for task data |
+| `ENCRYPTION_PASSWORD` | Yes | — | Secret used to derive the AES-256-GCM key for task data |
+| `ENCRYPTION_SALT` | Yes | — | 8-byte hex salt for the key derivation (`openssl rand -hex 8`) |
+| `OAUTH_JWK_PRIVATE_KEY` | Yes | — | RSA private key (PKCS#8 PEM) that signs OAuth access tokens for MCP clients. Generate with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. Keep it stable: changing it signs every connected AI client out |
+| `APP_ISSUER_URL` | Prod | `http://localhost:8080` (`https://taskflow.com` in Compose) | Public origin of the OAuth issuer / MCP endpoint, no trailing slash. Must exactly match the URL clients use |
+| `OAUTH_JWK_KEY_ID` | No | `taskflow-1` | Key id published with the signing key |
 | `MAIL_USERNAME` | QA/Prod | — | SMTP username |
 | `MAIL_PASSWORD` | QA/Prod | — | SMTP password |
 | `POSTGRES_DB` | No | `taskflow` | Database name |
@@ -158,8 +166,11 @@ components/
   tasklist/         → TaskListController, TaskListService, TaskListRepository
   tasklisttemplate/ → TaskListTemplateController, TaskListTemplateService, generation scheduler
   analytics/        → DashboardAnalyticsController, DashboardAnalyticsService
+  mcp/              → McpServerConfig, AuthenticatedToolCallback, *McpTools (one per domain)
 config/             → SecurityConfig, JwtService, JwtAuthenticationFilter, EncryptionService,
                       WebConfig, RetryConfig, DataSeeder
+  oauth/            → AuthorizationServerConfig, McpClientRegistrationConverter,
+                      TaskFlowUserDetailsService, OAuthLoginController, OAuthGrantRevocationService
 db/                 → MyBatis-generated mappers and DB models
 exception/          → GlobalExceptionHandler (@RestControllerAdvice), ErrorResponse
 util/               → AuthUtils, HashUtils
@@ -181,12 +192,12 @@ Every endpoint requires a valid JWT Bearer token unless marked Public.
 | `POST` | `/auth/login` | Public | Authenticate; returns JWT + refresh token |
 | `POST` | `/auth/refresh` | Public | Rotate a refresh token; returns new JWT + refresh token |
 | `POST` | `/auth/logout` | Public | Revoke a single refresh token |
-| `DELETE` | `/auth/sessions` | JWT | Revoke all refresh tokens for the authenticated user |
+| `DELETE` | `/auth/sessions` | JWT | Revoke all refresh tokens and connected AI clients (OAuth grants) for the authenticated user |
 | `GET` | `/auth/me` | JWT | Return the authenticated user's profile |
 | `POST` | `/auth/verify-email?token=` | Public | Verify email address via token |
 | `POST` | `/auth/resend-verification` | Public | Resend the email verification link |
 | `POST` | `/auth/forgot-password` | Public | Send a password-reset email |
-| `POST` | `/auth/reset-password` | Public | Reset password via token |
+| `POST` | `/auth/reset-password` | Public | Reset password via token; also revokes all sessions and connected AI clients |
 
 #### Task Lists (`/task-lists`)
 
@@ -242,11 +253,54 @@ Every endpoint requires a valid JWT Bearer token unless marked Public.
 | `InvalidCredentialsException` | 401 Unauthorized |
 | `UserNotFoundException` | 404 Not Found |
 | `EmailNotVerifiedException` | 403 Forbidden |
-| `InvalidTokenException` | 400 Bad Request |
+| `InvalidEmailTokenException` | 400 Bad Request |
+| `InvalidRruleException` | 400 Bad Request |
 | `TaskListNotFoundException` | 404 Not Found |
 | `TaskNotFoundException` | 404 Not Found |
-| `InvalidRefreshTokenException` | 401 Unauthorized |
+| `SubtaskNotFoundException` | 404 Not Found |
+| `InvalidRefreshTokenException`, `RefreshTokenNotFoundException` | 401 Unauthorized |
+| `EncryptionException` | 500 Internal Server Error |
 | Validation failure | 400 Bad Request |
+| Any other exception (including `TaskListTemplateNotFoundException`) | 500 Internal Server Error |
+
+### MCP Server & OAuth
+
+TaskFlow exposes a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`, so an AI client such as Claude can read and manage a user's tasks after the user signs in and approves access.
+
+#### Connecting Claude
+
+- **Claude app (web, desktop, mobile):** Settings → Connectors → *Add custom connector* → `https://<your-domain>/mcp`. Claude opens a TaskFlow sign-in page, then a consent page; approve it and the connector is ready. A connector added on the web also works on mobile.
+- **Claude Code:** `claude mcp add --transport http taskflow https://<your-domain>/mcp`, then run `/mcp` inside Claude Code to sign in.
+
+The server must be reachable on a public HTTPS origin, because the Claude app connects from Anthropic's cloud rather than your machine. For local testing, put a tunnel (e.g. Cloudflare Tunnel or ngrok) in front of the backend and set `APP_ISSUER_URL` to the tunnel URL.
+
+#### Tools
+
+| Tool | Scope | Description |
+|---|---|---|
+| `list_tasks` | read | All tasks with subtasks |
+| `create_task` | write | Create a task, optionally in a list with a due date |
+| `update_task` | write | Change a task; only the fields passed change (e.g. just `completed: true`) |
+| `delete_task` | write | Delete a task |
+| `create_subtask` / `update_subtask` / `delete_subtask` | write | Manage subtasks; `update_subtask` changes only the fields passed |
+| `list_task_lists` | read | All task lists |
+| `create_task_list` / `update_task_list` / `delete_task_list` | write | Manage task lists; deleting a list deletes its tasks |
+| `list_templates` | read | Recurring task list templates |
+| `create_template` / `update_template` / `delete_template` | write | Manage templates |
+| `get_dashboard_analytics` | read | Same statistics as the dashboard |
+
+Auth endpoints (login, password reset, sessions) are deliberately not exposed as tools. Through MCP, an omitted field means "keep the current value", so tools can't clear a field (e.g. remove a due date).
+
+#### How it works
+
+- **OAuth 2.1 authorization server** (Spring Authorization Server) inside the backend: authorization code + PKCE, sign-in at `/oauth2/login` against the existing `users` table (unverified emails can't sign in), and a consent page that is always shown before a client gets access.
+- **Dynamic client registration** at `/oauth2/register` is open, because MCP clients register themselves. `McpClientRegistrationConverter` restricts what any registration gets: redirect URIs must be in `app.oauth.allowed-redirect-uris` (Claude's callbacks) or loopback (`http://localhost`, `127.0.0.1`), grants are limited to authorization code + refresh token, and scopes are always `tasks:read` + `tasks:write`.
+- **Scopes:** `tasks:read` for the list/get tools, `tasks:write` for everything that changes data. A user can approve read-only access on the consent page.
+- **Tokens:** RS256 JWTs signed with `OAUTH_JWK_PRIVATE_KEY`, audience-bound to `/mcp`, `sub` = TaskFlow user id. Access tokens last 1 hour; refresh tokens last 30 days and are replaced on every use. Clients that register without a secret (e.g. Claude Code) get no refresh token and re-authenticate when the access token expires.
+- **Discovery:** an unauthenticated call to `/mcp` returns `401` with a `WWW-Authenticate` header pointing at `/.well-known/oauth-protected-resource`, which points at `/.well-known/oauth-authorization-server`.
+- **Separation:** OAuth tokens only work on `/mcp`, and the app's own JWTs don't work there. Registered clients, grants and consents are stored in the `oauth2_*` tables, so connections survive restarts.
+- **Revocation:** `DELETE /auth/sessions` and a password reset delete the user's OAuth grants, so connected AI clients lose their refresh tokens. Access tokens already issued stay valid until they expire (at most 1 hour). Consents are kept, so reconnecting skips the consent page but still requires signing in.
+- **Tools run as the caller:** the MCP SDK runs tools on worker threads, so `McpServerConfig` captures the caller's authentication on the request thread and `AuthenticatedToolCallback` restores it while each tool runs. Tools therefore use `AuthUtils` and the same services as the REST controllers. Errors reach the client with the same messages the REST API uses; unexpected errors return a generic message and are logged.
 
 ### Database
 
@@ -416,5 +470,6 @@ In production/QA the frontend container serves Angular via Nginx with the follow
 
 - `try_files` fallback to `index.html` for client-side SPA routing.
 - `/api/` requests are proxied to `http://backend:8080/` with the `/api` prefix stripped (e.g. `/api/auth/login` → `/auth/login`).
-- Per-IP rate limiting returns `429`: `/api/` allows 10 requests/s (burst 20); `/api/auth/login` and `/api/auth/register` allow 10 requests/min (burst 10).
+- `/oauth2/*`, `/.well-known/oauth-*` and `/mcp` are proxied to the backend unchanged (no `/api` prefix), because MCP clients discover them at fixed paths on the issuer origin.
+- Per-IP rate limiting returns `429`: `/api/`, `/oauth2/*`, `/.well-known/oauth-*` and `/mcp` allow 10 requests/s (burst 20); `/api/auth/login`, `/api/auth/register`, `/oauth2/login` and `/oauth2/register` allow 10 requests/min (burst 10).
 - Security headers: `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `X-XSS-Protection`.
