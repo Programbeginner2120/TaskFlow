@@ -48,6 +48,13 @@ public class TaskService {
                 .toList();
     }
 
+    public Task getTask(Long userId, Long taskId) {
+        return taskRepository.findByIdAndUserId(taskId, userId)
+                .map(encryptionHelper::decryptTask)
+                .orElseThrow(() -> new TaskNotFoundException(
+                        env.getProperty("task.not.found")));
+    }
+
     public Task createTask(Long userId, CreateTaskRequest request) {
         Long taskPosition = null;
         if (request.getListId() != null) {
