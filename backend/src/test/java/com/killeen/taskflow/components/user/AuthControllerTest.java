@@ -36,6 +36,7 @@ import com.killeen.taskflow.components.user.model.User;
 import com.killeen.taskflow.components.user.service.UserService;
 import com.killeen.taskflow.config.JwtService;
 import com.killeen.taskflow.config.SecurityConfig;
+import com.killeen.taskflow.config.oauth.OAuthGrantRevocationService;
 
 import io.jsonwebtoken.lang.Collections;
 import tools.jackson.databind.ObjectMapper;
@@ -54,6 +55,8 @@ public class AuthControllerTest {
     JwtService jwtService;
     @MockitoBean
     RefreshTokenService refreshTokenService;
+    @MockitoBean
+    OAuthGrantRevocationService oauthGrantRevocationService;
 
     // -------------------------------------------------------------------------
     // POST /auth/register
@@ -361,6 +364,7 @@ public class AuthControllerTest {
         .andExpect(status().isOk());
 
     verify(refreshTokenService).deleteAllForUser(anyLong());
+    verify(oauthGrantRevocationService).revokeAllForUser(1L);
     }
 
     @Test
