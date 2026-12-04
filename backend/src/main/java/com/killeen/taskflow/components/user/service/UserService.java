@@ -129,7 +129,8 @@ public class UserService {
         EmailToken token = emailTokenService.validateAndConsume(rawToken, EmailTokenType.RESET_PASSWORD);
         String newHash = passwordEncoder.encode(newPassword);
         userRepository.updatePassword(token.getUserId(), newHash);
-        // A reset often means a compromised account: disconnect any AI clients the old password authorized
+        // A reset often means a compromised account: end every session and AI client the old password opened
+        refreshTokenService.deleteAllForUser(token.getUserId());
         oauthGrantRevocationService.revokeAllForUser(token.getUserId());
         log.info("Password reset for userId={}", token.getUserId());
     }

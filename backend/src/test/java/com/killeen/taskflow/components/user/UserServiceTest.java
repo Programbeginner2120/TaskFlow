@@ -73,7 +73,7 @@ public class UserServiceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void resetPassword_validToken_updatesPasswordAndRevokesOAuthGrants() {
+    void resetPassword_validToken_updatesPasswordAndRevokesSessions() {
         when(emailTokenService.validateAndConsume("raw", EmailTokenType.RESET_PASSWORD))
             .thenReturn(EmailToken.builder().userId(7L).build());
         when(passwordEncoder.encode("NewPass1!")).thenReturn("hashed");
@@ -81,6 +81,7 @@ public class UserServiceTest {
         userService.resetPassword("raw", "NewPass1!");
 
         verify(userRepository).updatePassword(7L, "hashed");
+        verify(refreshTokenService).deleteAllForUser(7L);
         verify(oauthGrantRevocationService).revokeAllForUser(7L);
     }
 
