@@ -22,6 +22,7 @@ import com.killeen.taskflow.components.user.model.RefreshResponse;
 import com.killeen.taskflow.components.user.model.User;
 import com.killeen.taskflow.components.user.repository.UserRepository;
 import com.killeen.taskflow.config.JwtService;
+import com.killeen.taskflow.config.oauth.OAuthGrantRevocationService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +41,7 @@ public class UserService {
     private final EmailTokenService emailTokenService;
     private final EmailService emailService;
     private final RefreshTokenService refreshTokenService;
+    private final OAuthGrantRevocationService oauthGrantRevocationService;
     private final Environment env;
 
     @Transactional
@@ -127,6 +129,9 @@ public class UserService {
         EmailToken token = emailTokenService.validateAndConsume(rawToken, EmailTokenType.RESET_PASSWORD);
         String newHash = passwordEncoder.encode(newPassword);
         userRepository.updatePassword(token.getUserId(), newHash);
+        // A reset often means a compromised account: end every session and AI client the old password opened
+        refreshTokenService.deleteAllForUser(token.getUserId());
+        oauthGrantRevocationService.revokeAllForUser(token.getUserId());
         log.info("Password reset for userId={}", token.getUserId());
     }
 

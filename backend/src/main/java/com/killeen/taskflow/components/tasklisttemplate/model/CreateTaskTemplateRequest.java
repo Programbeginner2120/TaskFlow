@@ -2,6 +2,8 @@ package com.killeen.taskflow.components.tasklisttemplate.model;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -14,9 +16,9 @@ public class CreateTaskTemplateRequest {
     @Size(max = 1000)
     private String title;
 
-    private String  notes;
-    private Integer dueDateOffset;
+    private @Nullable String  notes;
+    private @Nullable Integer dueDateOffset;
 
     @Valid
-    private List<CreateSubtaskTemplateRequest> subtaskTemplates;
+    private @Nullable List<CreateSubtaskTemplateRequest> subtaskTemplates;
 }

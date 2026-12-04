@@ -2,6 +2,8 @@ package com.killeen.taskflow.components.tasklisttemplate.model;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -17,7 +19,7 @@ public class CreateTaskListTemplateRequest {
     private String name;
 
     @Pattern(regexp = "^#[0-9A-Fa-f]{6}$", message = "color must be a valid hex color (e.g. #6366f1)")
-    private String color;
+    private @Nullable String color;
 
     @NotBlank
     private String rrule;
@@ -27,8 +29,8 @@ public class CreateTaskListTemplateRequest {
     private String timezone;
 
     @Size(max = 500)
-    private String generationTitle;
+    private @Nullable String generationTitle;
 
     @Valid
-    private List<CreateTaskTemplateRequest> taskTemplates;
+    private @Nullable List<CreateTaskTemplateRequest> taskTemplates;
 }

@@ -42,6 +42,9 @@ services:
       APP_BASE_URL: ${APP_BASE_URL:-https://taskflow.com}
       ENCRYPTION_PASSWORD: ${ENCRYPTION_PASSWORD:?ENCRYPTION_PASSWORD must be set}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT:?ENCRYPTION_SALT must be set}
+      APP_ISSUER_URL: ${APP_ISSUER_URL:-https://taskflow.com}
+      OAUTH_JWK_PRIVATE_KEY: ${OAUTH_JWK_PRIVATE_KEY:?OAUTH_JWK_PRIVATE_KEY must be set}
+      OAUTH_JWK_KEY_ID: ${OAUTH_JWK_KEY_ID:-taskflow-1}
     # No published ports: traffic must go through Nginx (rate limits, headers). docker-compose.local.yml publishes 8080.
 
   frontend:
